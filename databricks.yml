@@ -1,0 +1,16 @@
+# FILE: databricks.yml
+# Databricks Asset Bundle: deploys the jobs in resources/*.yml and uploads src/ to the workspace.
+bundle:
+  name: txn_lakehouse
+include:
+  - resources/*.yml
+variables:
+  catalog:
+    description: "Unity Catalog catalog to write into (the catalog you create in Step 1). Set with BUNDLE_VAR_catalog."
+  pfx:
+    description: "Schema prefix, e.g. dev_ -> dev_bronze, dev_silver, ... Set with BUNDLE_VAR_pfx."
+    default: dev_
+targets:
+  dev:
+    mode: development   # job names get a [dev <you>] prefix; triggers/schedules stay paused unless you resume them
+    default: true

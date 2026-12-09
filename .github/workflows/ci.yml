@@ -1,0 +1,39 @@
+# FILE: .github/workflows/ci.yml
+# Safe split CI: PR code runs only in `test` (no environment, no secrets). Deploy runs only on a push to main.
+# Every action is pinned to a full commit SHA (tag in the comment). Update the SHAs yourself when you upgrade.
+name: ci
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:                                    # PR code runs here: NO environment, NO secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1        # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0    # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
+  validate-deploy:                         # trusted code only: push to main
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev                       # GitHub environment `dev` with deployment-branch rule: main only
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      BUNDLE_VAR_catalog: ${{ vars.BUNDLE_VAR_CATALOG }}
+      BUNDLE_VAR_pfx: ${{ vars.BUNDLE_VAR_PFX }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1        # v7.0.1
+      - uses: databricks/setup-cli@1bca69a5e7bb003a1e8185ee32366bf05d3acbad    # v1.30.0
+      - run: databricks bundle validate -t dev
+      - run: databricks bundle deploy -t dev

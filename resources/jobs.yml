@@ -1,0 +1,166 @@
+# FILE: resources/jobs.yml
+resources:
+  jobs:
+    txn_pipeline:
+      name: txn_pipeline
+      max_concurrent_runs: 1
+      queue: {enabled: true}
+      timeout_seconds: 3600
+      health:
+        rules: [{metric: RUN_DURATION_SECONDS, op: GREATER_THAN, value: 1800}]
+      trigger:
+        pause_status: PAUSED          # unpause only for the Step 16 trigger test, re-pause right after
+        file_arrival:
+          url: /Volumes/${var.catalog}/${var.pfx}ops/landing_staging/txns/   # watch STAGING; the land task guards + moves
+          min_time_between_triggers_seconds: 61
+          wait_after_last_change_seconds: 61
+      parameters:
+        - {name: catalog, default: "${var.catalog}"}
+        - {name: pfx, default: "${var.pfx}"}
+        - {name: dq_max_quarantine_pct, default: "1.0"}   # normal runs 1%; golden runs pass 5.0 explicitly
+        - {name: require_manifest, default: "false"}
+        - {name: max_file_mb, default: "512"}
+      environments:
+        - environment_key: env
+          spec: {environment_version: "3"}
+      tasks:
+        - task_key: land
+          max_retries: 0   # no silent duplicate alerts
+          timeout_seconds: 900
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "land", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}", "--require_manifest", "{{job.parameters.require_manifest}}", "--max_file_mb", "{{job.parameters.max_file_mb}}"]
+        - task_key: bronze
+          depends_on: [{task_key: land}]
+          max_retries: 2
+          min_retry_interval_millis: 5000
+          timeout_seconds: 1800
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "bronze", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}"]
+        - task_key: silver
+          depends_on: [{task_key: bronze}]
+          max_retries: 1
+          min_retry_interval_millis: 10000
+          timeout_seconds: 1800
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "silver", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}", "--dq_max_quarantine_pct", "{{job.parameters.dq_max_quarantine_pct}}"]
+        - task_key: gold
+          depends_on: [{task_key: silver}]
+          max_retries: 1
+          min_retry_interval_millis: 10000
+          timeout_seconds: 1800
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "gold", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}"]
+        - task_key: dq_checks
+          max_retries: 0   # no silent duplicate alerts
+          depends_on: [{task_key: gold}]
+          timeout_seconds: 1800
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "dq_checks", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}"]
+    txn_admin:
+      name: txn_admin
+      max_concurrent_runs: 1
+      parameters:
+        - {name: catalog, default: "${var.catalog}"}
+        - {name: pfx, default: "${var.pfx}"}
+        - {name: step, default: init}
+        - {name: dq_max_quarantine_pct, default: "1.0"}   # golden runs pass 5.0 explicitly
+        - {name: max_files, default: ""}
+        - {name: scale_rows, default: "0"}
+        - {name: chunks, default: "10"}
+        - {name: chunk_from, default: "0"}
+        - {name: chunk_to, default: ""}
+        - {name: batch, default: "all"}
+        - {name: require_manifest, default: "false"}
+        - {name: max_file_mb, default: "512"}
+        - {name: freshness_sla_min, default: "1440"}
+        - {name: stall_min, default: "30"}
+        - {name: gold_dates, default: ""}
+        - {name: src_path, default: ""}
+        - {name: start_date, default: ""}
+        - {name: end_date, default: ""}
+        - {name: max_window_days, default: "7"}
+        - {name: older_than_days, default: "7"}
+        - {name: amount_scale, default: "4"}
+        - {name: fail_after_moves, default: "0"}   # TEST HOOK only (crash-resume proof); always keep 0
+      environments:
+        - environment_key: env
+          spec: {environment_version: "3"}
+      tasks:
+        - task_key: admin
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "{{job.parameters.step}}", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}", "--dq_max_quarantine_pct", "{{job.parameters.dq_max_quarantine_pct}}", "--max_files", "{{job.parameters.max_files}}", "--scale_rows", "{{job.parameters.scale_rows}}", "--chunks", "{{job.parameters.chunks}}", "--chunk_from", "{{job.parameters.chunk_from}}", "--chunk_to", "{{job.parameters.chunk_to}}", "--batch", "{{job.parameters.batch}}", "--require_manifest", "{{job.parameters.require_manifest}}", "--max_file_mb", "{{job.parameters.max_file_mb}}", "--freshness_sla_min", "{{job.parameters.freshness_sla_min}}", "--stall_min", "{{job.parameters.stall_min}}", "--gold_dates", "{{job.parameters.gold_dates}}", "--src_path", "{{job.parameters.src_path}}", "--start_date", "{{job.parameters.start_date}}", "--end_date", "{{job.parameters.end_date}}", "--max_window_days", "{{job.parameters.max_window_days}}", "--older_than_days", "{{job.parameters.older_than_days}}", "--amount_scale", "{{job.parameters.amount_scale}}", "--fail_after_moves", "{{job.parameters.fail_after_moves}}"]
+    txn_monitor:
+      name: txn_monitor
+      max_concurrent_runs: 1
+      schedule:                      # runs on a clock, NOT on file arrival -> catches "nothing arrived" / stalled ingest
+        quartz_cron_expression: "0 0 * * * ?"
+        timezone_id: Asia/Taipei
+        pause_status: PAUSED         # keep PAUSED on Free Edition (daily quota); run it by hand
+      parameters:
+        - {name: catalog, default: "${var.catalog}"}
+        - {name: pfx, default: "${var.pfx}"}
+        - {name: freshness_sla_min, default: "1440"}
+        - {name: stall_min, default: "30"}
+        - {name: dq_max_quarantine_pct, default: "1.0"}
+        - {name: older_than_days, default: "7"}
+      environments:
+        - environment_key: env
+          spec: {environment_version: "3"}
+      tasks:
+        - task_key: monitor           # first: report the state BEFORE catch-up hides it
+          max_retries: 0   # no silent duplicate alerts
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "monitor", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}", "--freshness_sla_min", "{{job.parameters.freshness_sla_min}}", "--stall_min", "{{job.parameters.stall_min}}"]
+        - task_key: catchup_bronze
+          max_retries: 2
+          min_retry_interval_millis: 10000
+          depends_on: [{task_key: monitor}]
+          run_if: ALL_DONE
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "bronze", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}"]
+        - task_key: catchup_silver
+          max_retries: 2
+          min_retry_interval_millis: 10000
+          depends_on: [{task_key: catchup_bronze}]
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "silver", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}", "--dq_max_quarantine_pct", "{{job.parameters.dq_max_quarantine_pct}}"]
+        - task_key: catchup_gold
+          max_retries: 2
+          min_retry_interval_millis: 10000
+          depends_on: [{task_key: catchup_silver}]
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "gold", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}"]
+        - task_key: dq_checks
+          max_retries: 0   # no silent duplicate alerts
+          depends_on: [{task_key: catchup_gold}]
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "dq_checks", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}"]
+        - task_key: archive
+          depends_on: [{task_key: dq_checks}]
+          run_if: ALL_DONE   # a held-batch alert must not stop housekeeping
+          environment_key: env
+          spark_python_task:
+            python_file: ../src/pipeline_job.py
+            parameters: ["--step", "archive", "--catalog", "{{job.parameters.catalog}}", "--pfx", "{{job.parameters.pfx}}", "--run_id", "{{job.run_id}}", "--older_than_days", "{{job.parameters.older_than_days}}"]

@@ -1,0 +1,14 @@
+# FILE: .gitignore
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.databricks/
+.env*
+*.env
+*.databrickscfg
+.netrc
+token-cache.json
+*.pem
+env.sh
+.DS_Store
